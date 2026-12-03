@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>AG-UI chat</title>
+<html lang="en"><head><meta charset="utf-8"><title>AG-UI chat</title><link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,500;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -29,12 +29,26 @@ button{width:52px;height:52px;border-radius:50%;border:0;background:var(--ink);c
 #log li{display:grid;grid-template-columns:58px 1fr;gap:10px;padding:7px 8px;border-radius:8px}
 #log li.new{background:#2C2825}
 #log .t{color:#8C847A}#log .ty{font-weight:600}#log .d{grid-column:2;color:#B9B1A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.life{color:var(--accent)}.text{color:#F3EEE6}
+.life{color:var(--accent)}.text{color:#F3EEE6}.tool{color:#E7B97A}
+#log li.sep{display:block;text-align:center;color:#6F675E;font-size:11px;letter-spacing:.2em;padding:10px 0 4px}
+.card{align-self:flex-start;width:78%;border:1px solid var(--line);border-radius:14px;background:#FFFDF9;overflow:hidden;font-size:15px}
+.card .hd{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#F6F1E9;border-bottom:1px solid var(--line);font:600 11px Inter;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.card .hd b{font:600 13px "JetBrains Mono",monospace;letter-spacing:0;text-transform:none;color:var(--ink)}
+.card .args{padding:12px 16px;font:13px/1.5 "JetBrains Mono",monospace;color:#5A534C;white-space:pre-wrap;word-break:break-word}
+.card .res{padding:10px 16px;border-top:1px dashed var(--line);font:13px "JetBrains Mono",monospace;color:#2F6B3A}
+.card.ask{border:2px solid var(--accent);box-shadow:0 18px 40px -24px #D2642A88}
+.card.ask .hd{background:#FBE9DE;color:var(--accent)}
+.mail{padding:14px 18px;display:grid;grid-template-columns:70px 1fr;gap:6px 12px;font-size:15px}
+.mail span{color:var(--mute);font:600 11px Inter;letter-spacing:.12em;text-transform:uppercase;padding-top:3px}
+.acts{display:flex;gap:10px;padding:0 18px 16px}
+.acts button{width:auto;height:auto;border-radius:999px;padding:11px 22px;font:600 15px Inter}
+.acts .no{background:transparent;color:var(--ink);border:1px solid #CFC6BA}
+.verdict{padding:0 18px 14px;font:600 13px Inter;color:#2F6B3A}
 </style></head>
 <body>
 <header>
-  <div><div class="kick">AG-UI · simple chat agent</div><h1>Ask the <i>agent</i></h1></div>
-  <div class="status"><span class="dot" id="dot"></span><span id="state">idle</span> · POST /agent · Gemini</div>
+  <div><div class="kick">AG-UI · tool calls + human in the loop</div><h1>Ask the <i>agent</i></h1></div>
+  <div class="status"><span class="dot" id="dot"></span><span id="state">idle</span> · POST /agent · Gemini 2.5 Flash</div>
 </header>
 <main>
   <section id="chat"><div id="msgs"></div>
@@ -47,42 +61,84 @@ import { HttpAgent } from "https://esm.sh/@ag-ui/client@1";
 
 const agent = new HttpAgent({ url: "/agent" });
 const $ = (s) => document.querySelector(s);
-let t0 = 0, count = 0, bubble = null;
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+let t0 = 0, count = 0, runs = 0, bubble = null;
+const cards = {}; // toolCallId -> { el, name, args }
 
 function logEvent(e) {
   if (!t0) t0 = performance.now();
+  if (e.type === "RUN_STARTED" && runs++) { const s = document.createElement("li"); s.className = "sep"; s.textContent = "— run " + runs + " · resumed —"; $("#log").append(s); }
   const li = document.createElement("li");
-  const kind = e.type.startsWith("RUN") ? "life" : "text";
-  const detail = e.delta ? JSON.stringify(e.delta) : e.role ? "role: " + e.role : e.runId ? "run " + e.runId.slice(0, 8) : "";
-  li.innerHTML = `<span class="t">+${((performance.now() - t0) / 1000).toFixed(2)}s</span><span class="ty ${kind}">${e.type}</span>${detail ? `<span class="d">${detail}</span>` : ""}`;
+  const kind = e.type.startsWith("RUN") ? "life" : e.type.startsWith("TOOL") ? "tool" : "text";
+  const detail = e.type === "RUN_FINISHED" ? "outcome: " + (e.outcome?.type || "success")
+    : e.toolCallName || e.delta || e.content || (e.role ? "role: " + e.role : e.runId ? "run " + e.runId.slice(0, 8) : "");
+  li.innerHTML = `<span class="t">+${((performance.now() - t0) / 1000).toFixed(2)}s</span><span class="ty ${kind}">${e.type}</span>${detail ? `<span class="d">${esc(detail)}</span>` : ""}`;
   $("#log").querySelectorAll(".new").forEach((x) => x.classList.remove("new"));
   li.classList.add("new"); $("#log").append(li); $("#log").scrollTop = 1e9;
   $("#n").textContent = ++count;
 }
 
+function add(el) { $("#msgs").append(el); $("#msgs").scrollTop = 1e9; return el; }
 function addBubble(role, text) {
   const d = document.createElement("div");
   d.className = "m " + role;
-  d.innerHTML = role === "assistant" ? '<div class="who">Agent</div><span class="txt"></span><span class="caret"></span>' : "";
   if (role === "user") d.textContent = text;
-  $("#msgs").append(d); $("#msgs").scrollTop = 1e9;
-  return d;
+  else d.innerHTML = '<div class="who">Agent</div><span class="txt"></span><span class="caret"></span>';
+  return add(d);
+}
+function toolCard(id, name) {
+  const d = document.createElement("div");
+  d.className = "card"; d.dataset.id = id;
+  d.innerHTML = `<div class="hd"><span>Tool call</span><b>${esc(name)}</b></div><div class="args"></div>`;
+  cards[id] = { el: add(d), name, args: "" };
+}
+function askApproval(intr) {
+  const c = cards[intr.toolCallId], a = JSON.parse(c.args || "{}");
+  c.el.classList.add("ask");
+  c.el.querySelector(".hd span").textContent = "Needs your approval";
+  c.el.querySelector(".args").outerHTML = `<div class="mail"><span>To</span><div>${esc(a.to)}</div><span>Subject</span><div>${esc(a.subject)}</div><span>Body</span><div>${esc(a.body)}</div></div>`;
+  const acts = document.createElement("div"); acts.className = "acts";
+  acts.innerHTML = '<button class="ok">Approve</button><button class="no">Reject</button>';
+  c.el.append(acts);
+  const decide = (approved) => {
+    acts.remove();
+    c.el.insertAdjacentHTML("beforeend", `<div class="verdict">${approved ? "✓ Approved by you" : "✕ Rejected by you"}</div>`);
+    run({ resume: [{ interruptId: intr.id, status: "resolved", payload: { approved } }] });
+  };
+  acts.querySelector(".ok").onclick = () => decide(true);
+  acts.querySelector(".no").onclick = () => decide(false);
+  $("#state").textContent = "waiting for you";
+}
+
+const subscriber = {
+  onEvent: ({ event }) => logEvent(event),
+  onTextMessageStartEvent: () => { bubble = addBubble("assistant"); },
+  onTextMessageContentEvent: ({ event }) => { bubble.querySelector(".txt").textContent += event.delta; $("#msgs").scrollTop = 1e9; },
+  onTextMessageEndEvent: () => bubble.querySelector(".caret")?.remove(),
+  onToolCallStartEvent: ({ event }) => toolCard(event.toolCallId, event.toolCallName),
+  onToolCallArgsEvent: ({ event }) => { const c = cards[event.toolCallId]; c.args += event.delta; c.el.querySelector(".args").textContent = c.args; },
+  onToolCallEndEvent: ({ event }) => { const c = cards[event.toolCallId], box = c.el.querySelector(".args"); if (box) box.textContent = JSON.stringify(JSON.parse(c.args || "{}"), null, 1); },
+  onToolCallResultEvent: ({ event }) => { const c = cards[event.toolCallId]; c?.el.insertAdjacentHTML("beforeend", `<div class="res">→ ${esc(event.content)}</div>`); },
+  onRunErrorEvent: ({ event }) => { $("#dot").classList.remove("on"); $("#state").textContent = "error"; add(Object.assign(document.createElement("div"), { className: "m assistant", textContent: "Error: " + event.message })); },
+  onRunFinishedEvent: ({ event }) => {
+    $("#dot").classList.remove("on");
+    if (event.outcome?.type === "interrupt") askApproval(event.outcome.interrupts[0]);
+    else $("#state").textContent = "done";
+  },
+};
+
+async function run(params = {}) {
+  $("#dot").classList.add("on"); $("#state").textContent = "streaming";
+  await agent.runAgent(params, subscriber);
 }
 
 $("#f").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = $("#q").value.trim(); if (!text) return;
-  $("#q").value = ""; t0 = 0;
+  $("#q").value = "";
   addBubble("user", text);
   agent.addMessage({ id: crypto.randomUUID(), role: "user", content: text });
-  $("#dot").classList.add("on"); $("#state").textContent = "streaming";
-  await agent.runAgent({}, {
-    onEvent: ({ event }) => logEvent(event),
-    onTextMessageStartEvent: () => { bubble = addBubble("assistant"); },
-    onTextMessageContentEvent: ({ event }) => { bubble.querySelector(".txt").textContent += event.delta; $("#msgs").scrollTop = 1e9; },
-    onTextMessageEndEvent: () => bubble.querySelector(".caret").remove(),
-    onRunFinishedEvent: () => { $("#dot").classList.remove("on"); $("#state").textContent = "done"; },
-  });
+  await run();
 });
 </script>
 </body></html>

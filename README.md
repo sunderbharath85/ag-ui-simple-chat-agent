@@ -1,24 +1,31 @@
-# AG-UI simple chat agent
+# AG-UI simple chat agent: tool calls + human in the loop
 
-A chat agent in two small files that speaks [AG-UI](https://github.com/ag-ui-protocol/ag-ui), the open event-based protocol between agents and user-facing apps.
+A small email assistant that speaks [AG-UI](https://github.com/ag-ui-protocol/ag-ui), the open event-based protocol between agents and user-facing apps. It calls a tool, then pauses and asks you before it sends anything.
 
-![The chat page with its live event stream](docs/screenshot.png)
+![The chat page: a tool call, an approval card, and the live event stream](docs/screenshot.png)
 
-- **`server.py`**: a FastAPI endpoint that takes AG-UI's `RunAgentInput`, sends the chat to Gemini, and streams the reply back as AG-UI events.
-- **`index.html`**: a chat page that uses the official `@ag-ui/client` (`HttpAgent`) and shows every event as it arrives.
+- **`server.py`**: a FastAPI endpoint that takes AG-UI's `RunAgentInput`, runs Gemini with two tools, and streams everything back as AG-UI events.
+  - `lookup_contact` runs straight away (`TOOL_CALL_START / ARGS / END / RESULT`).
+  - `send_email` needs a human: the run ends with `RUN_FINISHED { outcome: { type: "interrupt", reason: "tool_call" } }`. **It's a demo stub: no real email is sent.**
+- **`index.html`**: a chat page using the official `@ag-ui/client` (`HttpAgent`). It renders tool calls as cards, shows an approval card on the interrupt, and resumes the run with `resume: [{ interruptId, status: "resolved", payload: { approved } }]`. Every event shows up in the panel on the right.
 
-One run looks like this:
+One conversation, two runs:
 
 ```
-RUN_STARTED
-TEXT_MESSAGE_START      role: assistant
-TEXT_MESSAGE_CONTENT    "Here is a haiku for you!..."
-TEXT_MESSAGE_CONTENT    "Sharing data in the cloud,..."
-TEXT_MESSAGE_END
-RUN_FINISHED
+run 1   RUN_STARTED
+        TOOL_CALL_START lookup_contact · TOOL_CALL_ARGS {"name": "Sam"} · TOOL_CALL_END
+        TOOL_CALL_RESULT {"email": "sam@example.com"}
+        TOOL_CALL_START send_email · TOOL_CALL_ARGS {...} · TOOL_CALL_END
+        RUN_FINISHED  outcome: interrupt          <- the page asks you
+run 2   RUN_STARTED                               <- you approved (resume)
+        TOOL_CALL_RESULT {"status": "sent", "note": "demo: no real email"}
+        TEXT_MESSAGE_START · TEXT_MESSAGE_CONTENT · TEXT_MESSAGE_END
+        RUN_FINISHED  outcome: success
 ```
 
-The page never talks to the model. It only reads events, so you can swap this server for any agent framework with an AG-UI integration (LangGraph, CrewAI, Mastra, Google ADK, AWS Strands, ...) and the page stays the same.
+The page never talks to the model. It only reads events, so any agent framework with an AG-UI integration (LangGraph, CrewAI, Mastra, Google ADK, AWS Strands, ...) can drive the same page, interrupts included.
+
+The server keeps each thread's model turns in memory (like a framework checkpoint), so a paused run resumes exactly where it stopped.
 
 ## Run it
 
@@ -31,15 +38,15 @@ echo "GEMINI_API_KEY=your-key" > .env              # or export GEMINI_API_KEY=..
 .venv/bin/python run_local.py                      # Windows: .venv\Scripts\python run_local.py
 ```
 
-Open http://127.0.0.1:8765 and ask something.
+Open http://127.0.0.1:8765 and try: *Email Sam that the AG-UI demo is ready.*
 
 ## Three steps to your own
 
-1. Install the package: `pip install ag-ui-protocol`
-2. Stream events from your endpoint: `RUN_STARTED` → `TEXT_MESSAGE_*` → `RUN_FINISHED`
-3. Point the client at it: `new HttpAgent({ url: "/agent" })`
+1. Stream tool calls: `TOOL_CALL_START → ARGS → END → RESULT`
+2. Pause risky ones with an interrupt: `RUN_FINISHED · outcome: interrupt`
+3. Resume the run when the user decides: `agent.runAgent({ resume: [{ interruptId, status: "resolved", payload: { approved: true } }] })`
 
-More: [AG-UI docs](https://docs.ag-ui.com) · [live demos (Dojo)](https://dojo.ag-ui.com)
+More: [AG-UI docs](https://docs.ag-ui.com) · [interrupts](https://docs.ag-ui.com/concepts/interrupts) · [live demos (Dojo)](https://dojo.ag-ui.com)
 
 ## License
 
