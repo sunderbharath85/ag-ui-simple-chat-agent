@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>AG-UI chat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,500;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F3EEE6;--ink:#1E1C1A;--mute:#7A736B;--line:#E2DAD0;--accent:#D2642A;--card:#FFFDF9}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;}
+header{padding:28px 44px 18px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid var(--line)}
+.kick{font:600 12px/1 Inter;letter-spacing:.18em;text-transform:uppercase;color:var(--accent)}
+h1{font:500 40px/1.05 "EB Garamond",serif;margin:8px 0 0}h1 i{color:var(--accent)}
+.status{font:500 13px JetBrains Mono,monospace;color:var(--mute);display:flex;gap:10px;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;background:#B9B1A6}.dot.on{background:var(--accent);box-shadow:0 0 0 4px #D2642A33}
+main{display:grid;grid-template-columns:1fr 440px;gap:28px;padding:28px 44px 36px;min-height:0}
+#chat{background:var(--card);border:1px solid var(--line);border-radius:18px;display:grid;grid-template-rows:1fr auto;min-height:0;box-shadow:0 20px 50px -30px #1E1C1A55}
+#msgs{padding:30px 34px;overflow:auto;display:flex;flex-direction:column;gap:18px}
+.m{max-width:78%;padding:14px 18px;border-radius:16px;font-size:18px;line-height:1.5}
+.m.user{align-self:flex-end;background:var(--ink);color:#F7F2EA;border-bottom-right-radius:4px}
+.m.assistant{align-self:flex-start;background:#F6F1E9;border:1px solid var(--line);border-bottom-left-radius:4px}
+.m.assistant .who{font:600 11px Inter;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.txt{white-space:pre-wrap}.caret{display:inline-block;width:8px;height:18px;background:var(--accent);vertical-align:-3px;margin-left:2px}
+form{display:flex;gap:12px;padding:18px 20px;border-top:1px solid var(--line)}
+input{flex:1;font:17px Inter;padding:14px 18px;border:1px solid var(--line);border-radius:999px;background:#FBF8F3;color:var(--ink);outline:none}
+button{width:52px;height:52px;border-radius:50%;border:0;background:var(--ink);color:#fff;font-size:22px;cursor:pointer}
+#events{background:var(--ink);color:#EDE6DC;border-radius:18px;display:grid;grid-template-rows:auto 1fr;min-height:0;overflow:hidden}
+#events h2{margin:0;padding:20px 22px 14px;font:600 12px Inter;letter-spacing:.18em;text-transform:uppercase;color:#B9B1A6;display:flex;justify-content:space-between;border-bottom:1px solid #34302C}
+#events h2 b{color:var(--accent);font-weight:600}
+#log{list-style:none;margin:0;padding:10px 14px;overflow:auto;font:13px/1.4 "JetBrains Mono",monospace}
+#log li{display:grid;grid-template-columns:58px 1fr;gap:10px;padding:7px 8px;border-radius:8px}
+#log li.new{background:#2C2825}
+#log .t{color:#8C847A}#log .ty{font-weight:600}#log .d{grid-column:2;color:#B9B1A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.life{color:var(--accent)}.text{color:#F3EEE6}
+</style></head>
+<body>
+<header>
+  <div><div class="kick">AG-UI · simple chat agent</div><h1>Ask the <i>agent</i></h1></div>
+  <div class="status"><span class="dot" id="dot"></span><span id="state">idle</span> · POST /agent · Gemini</div>
+</header>
+<main>
+  <section id="chat"><div id="msgs"></div>
+    <form id="f"><input id="q" placeholder="Ask anything…" autocomplete="off"><button aria-label="Send">↑</button></form>
+  </section>
+  <section id="events"><h2><span>Event stream</span><span><b id="n">0</b> events</span></h2><ol id="log"></ol></section>
+</main>
+<script type="module">
+import { HttpAgent } from "https://esm.sh/@ag-ui/client@1";
+
+const agent = new HttpAgent({ url: "/agent" });
+const $ = (s) => document.querySelector(s);
+let t0 = 0, count = 0, bubble = null;
+
+function logEvent(e) {
+  if (!t0) t0 = performance.now();
+  const li = document.createElement("li");
+  const kind = e.type.startsWith("RUN") ? "life" : "text";
+  const detail = e.delta ? JSON.stringify(e.delta) : e.role ? "role: " + e.role : e.runId ? "run " + e.runId.slice(0, 8) : "";
+  li.innerHTML = `<span class="t">+${((performance.now() - t0) / 1000).toFixed(2)}s</span><span class="ty ${kind}">${e.type}</span>${detail ? `<span class="d">${detail}</span>` : ""}`;
+  $("#log").querySelectorAll(".new").forEach((x) => x.classList.remove("new"));
+  li.classList.add("new"); $("#log").append(li); $("#log").scrollTop = 1e9;
+  $("#n").textContent = ++count;
+}
+
+function addBubble(role, text) {
+  const d = document.createElement("div");
+  d.className = "m " + role;
+  d.innerHTML = role === "assistant" ? '<div class="who">Agent</div><span class="txt"></span><span class="caret"></span>' : "";
+  if (role === "user") d.textContent = text;
+  $("#msgs").append(d); $("#msgs").scrollTop = 1e9;
+  return d;
+}
+
+$("#f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const text = $("#q").value.trim(); if (!text) return;
+  $("#q").value = ""; t0 = 0;
+  addBubble("user", text);
+  agent.addMessage({ id: crypto.randomUUID(), role: "user", content: text });
+  $("#dot").classList.add("on"); $("#state").textContent = "streaming";
+  await agent.runAgent({}, {
+    onEvent: ({ event }) => logEvent(event),
+    onTextMessageStartEvent: () => { bubble = addBubble("assistant"); },
+    onTextMessageContentEvent: ({ event }) => { bubble.querySelector(".txt").textContent += event.delta; $("#msgs").scrollTop = 1e9; },
+    onTextMessageEndEvent: () => bubble.querySelector(".caret").remove(),
+    onRunFinishedEvent: () => { $("#dot").classList.remove("on"); $("#state").textContent = "done"; },
+  });
+});
+</script>
+</body></html>
